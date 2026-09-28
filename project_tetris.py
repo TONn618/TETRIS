@@ -4,6 +4,10 @@ import random as rd
 import time as t
 import pygame as pyg
 
+'''import subprocess
+import sys
+subprocess.check_call([sys.executable, "-m", "pip", "install", "numpy", "pygame"])'''
+
 class Tetromino:
     TETRO_TYPES = ['I', 'J', 'L', 'O', 'S', 'T', 'Z']
     WEIGHTS     = [0.1, 0.1, 0.15, 0.15, 0.15, 0.2, 0.15]
@@ -143,14 +147,12 @@ class GameBoard:
             # 파일에 저장된 점수들 중 가장 큰 값을 반환 (숫자로 변환)
             scores = [int(line.strip()) for line in lines if line.strip().isdigit()]
             self.highscore = max(scores) if scores else 0
-            print(self.highscore)
             return
 
 
     def get_next_type(self):
         if self.next_tetro_queue == []:
             self.next_tetro_queue = rd.sample(Tetromino.TETRO_TYPES, 7)
-        print(self.next_tetro_queue)
         return self.next_tetro_queue.pop(0)
 
 
@@ -172,11 +174,19 @@ class GameBoard:
 
 
     def check_full_row(self):
-        rows_to_clear = [i for i, row in enumerate(self.units) if all(u.filled for u in row)][::-1]  # Clear from bottom to top
-        for i in rows_to_clear:
-            self.clear_row(i)
-            self.drag_down_grid(i)
-            self.score += 100
+        cleared_rows = 0
+        
+        # self.units를 복사하지 않고, 인덱스만 17 -> 0 순서로 순회
+        for i in reversed(range(len(self.units))):
+            if all(u.filled for u in self.units[i]):
+                del self.units[i]  # 해당 행 즉시 제거
+                cleared_rows += 1
+                self.score += 100
+
+        # 지워진 개수만큼 맨 위에 새 빈 행 추가
+        if cleared_rows > 0:
+            new_rows = [[BlockUnit() for _ in range(10)] for _ in range(cleared_rows)]
+            self.units = new_rows + self.units
 
 
     def clear_row(self, row_index):
@@ -185,16 +195,17 @@ class GameBoard:
             unit.filled = False
 
 
-    def drag_down_grid(self, row_index):
-        self.units.pop(row_index)
-        self.units.insert(0, [BlockUnit() for _ in range(10)])
+
+    def drag_down_grid(self, index_to_clear):
+        del self.units[index_to_clear]
+        self.units = [[BlockUnit() for _ in range(10)]] + self.units
 
 
     def get_ghost_positions(self, current_tetro):           #고스트 블럭의 좌표를 계산하는 코드
         max_dy = 0
         while not current_tetro.is_collied(current_tetro.current_coords, max_dy+1, 0):
             max_dy += 1
-        ghost_coords = [[y + dy, x] for y, x in current_tetro.current_coords for dy in range(1, max_dy+1)]
+        ghost_coords = [(y + max_dy, x) for y, x in current_tetro.current_coords]
         return ghost_coords
 
 
@@ -218,8 +229,6 @@ class GameBoard:
 # 다음번 함수 호출 시에도 그 변경된 값이 디폴트 인자로 들어가게 된다
 # 즉 함수는 매번 리콜이 되지만, 함수 사용시 인풋값을 직접 넣어주지 않으면 변경된 디폴트 인자의 값은 매번 유지되는 ㅈㄴ 어이없는 일이 생긴다
 # 따라서 가변 인자는 ㅅㅂ 절대 디폴트에 넣지 말고 함수 내부에 따로 빼서 변경하는 위의 형식이 효과적이며 실제 관용형식이라고 한다.
-
-
 
 
     def swap_tetro(self, old_type):   # 반환값은 새로 갱신될 테트로 객체의 테트로 타입
