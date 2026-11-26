@@ -3,6 +3,14 @@ import sys
 import random as rd
 import time as t
 import pygame as pyg
+from dataclasses import dataclass
+
+@dataclass
+class TetroSpawnContext:
+    anchor_point: np.ndarray
+    current_coords: np.ndarray
+    
+
 
 '''import subprocess
 import sys
@@ -47,9 +55,10 @@ class Tetromino:
         (0, 3): np.array([[0, 0], [0, -1], [0, 2], [-2, -1], [1, 2]])
     }
 
-    def __init__(self, units, anchor_point, tetro_type=None):
-        if tetro_type is None:
-            self.tetro_type = GameBoard.get_next_type()
+        #spawn tetro 함수가 실행되는건 모든 충돌 검사가 끝난 후여야만 한다.
+        #그게 아니라면 init 함수 lastline의 update_display_first()를 다른 위치로 옮길 방안을 궁리해야함
+
+    def __init__(self, units, anchor_point, tetro_type):
         self.tetro_type = tetro_type
         self.rotation_offsets = Tetromino.ROTATION_SHAPES[self.tetro_type]  # <This is a constant set of offsets that is determined by tetro_type> !
         self.rotation_cycle = len(self.rotation_offsets)
@@ -58,7 +67,6 @@ class Tetromino:
         self.anchor_point = anchor_point
         self.units = units
         self.current_coords = self.offset + self.anchor_point
-        self.update_display_first()
 
 
 
@@ -119,6 +127,26 @@ class Tetromino:
         return False
 
 
+    def adjust_spawn_position(self):
+            dx, dy = 0, 0
+            for y, x in self.current_coords:
+                if x < 0:
+                    dx = max(dx, -x)          # 좌측 벽 침범 -> 오른쪽(+x) 보정
+                elif x > 9:
+                    dx = min(dx, 9 - x)       # 우측 벽 침범 -> 왼쪽(-x) 보정
+                if y < 0:
+                    dy = max(dy, -y)          # 천장 침범 -> 아래쪽(+y) 보정
+
+            if dx != 0 or dy != 0:
+                self.anchor_point += [dy, dx]
+                self.current_coords = self.offset + self.anchor_point
+
+            # 위치 보정 후에도 바닥(y > 17)이나 기존 블록(filled)과 충돌하면 실패 반환
+            if self.is_collied(self.current_coords, 0, 0):
+                return False
+            return True
+
+
 
 
 class GameBoard:
@@ -134,6 +162,7 @@ class GameBoard:
         self.units = []
         self.next_tetro_queue = []    #10개 미리 뽑아 놓기
         self.hold_type = None
+        self.can_hold = True
         self.next_type = self.get_next_type()
 
 
@@ -209,16 +238,24 @@ class GameBoard:
         return ghost_coords
 
 
+    #spawn tetro 함수가 실행되는건 모든 충돌 검사가 끝난 후여야만 한다.
+    #그게 아니라면 Tetromino 의 init 함수 last line의 update_display_first()를 다른 위치로 옮길 방안을 궁리해야함
+    #이 함수의 구조에 대해서는 10/03일자 일지를 상세히 읽어볼 것( TetroSpawnContext 라는 Data-class / 구조체를 사용함 )
+    #하다보니까 Tetro 객체를 받아오는게 훨씬 편해보여서 수정함
 
-    def spawn_tetro(self, tetro_type=None, anchor_point=None):
+    def spawn_tetro(self, new_type=None, anchor_point=None):
+        if new_type is None:
+            new_type = self.next_type
+            self.next_type = self.get_next_type()
         if anchor_point is None:
             anchor_point = np.array([1, 4])
+        
+        return Tetromino(self.units, anchor_point, new_type)
 
-        if tetro_type is None:
-            tetro_type = self.next_type
-            self.next_type = self.get_next_type()
-        return Tetromino(self.units, anchor_point, tetro_type)
-    
+
+
+
+
 
 # 위 함수의 anchor_point, tetro_type 디폴트 인자를 왜 저렇게 해놨나 싶다면 필독
 # 파이썬은 함수의 정의 시점에 정의된 디폴트 인자의 메모리 주소가 정의 후에도 삭제되지 않는다 사용한다.
@@ -265,7 +302,7 @@ class GameBoard:
 
 
 class ScreenManager:
-    screen = pyg.display.set_mode((480, 540))# 기본화면, 필요시 참조하여 변경
+    screen = pyg.display.set_mode((660, 540))# 기본화면, 필요시 참조하여 변경
 
 
     @classmethod
@@ -289,6 +326,17 @@ class ScreenManager:
             if hold_type is not None:
                 for y, x in Tetromino.ROTATION_SHAPES[hold_type][0]:
                     cls.screen.blit(BlockUnit.TYPE_IMAGES[hold_type], ((x+1) * 30, (y+1) * 30))
+
+
+    @classmethod
+    def draw_next_panel(cls, next_type):
+        for y in range(0, 120, 30):
+            for x in range(0, 120, 30):
+                cls.screen.blit(BlockUnit.TYPE_IMAGES['B'], (x + 540, y))
+
+        if next_type is not None:
+            for y, x in Tetromino.ROTATION_SHAPES[next_type][0]:
+                cls.screen.blit(BlockUnit.TYPE_IMAGES[next_type], ((x+1) * 30 + 540, (y+1) * 30))
 
 
     @classmethod
@@ -329,13 +377,14 @@ class ScreenManager:
 
 
     @classmethod
-    def render_all(cls, units, hold_type, current_tetro, ghost_block_coords=None):
+    def render_all(cls, units, hold_type, current_tetro, next_type, ghost_block_coords=None):
         cls.reset_screen()
         cls.draw_board(units)
         if ghost_block_coords is not None:
             cls.draw_ghost_block(ghost_block_coords)
         cls.draw_tetromino(current_tetro)
         cls.draw_hold_panel(hold_type)
+        cls.draw_next_panel(next_type)
         pyg.display.flip()
 
 
@@ -419,16 +468,29 @@ while running:
                     harddropped = True
 
                 elif key == pyg.K_w:    #Key Hold
-                    current_tetro.clear_display()
-                    new_type = GB.swap_tetro(current_tetro.tetro_type)
-                    current_tetro = GB.spawn_tetro(new_type, current_tetro.anchor_point)
-                    if GB.is_gameover(current_tetro) and current_tetro.anchor_point[0] <= 1:       #spawn 직후 게임 오버인지 테스트
+                    if not GB.can_hold: #이미 hold를 진행했다면 해당 테트로 고정 전까지 재홀드 불가
+                        continue
+                    # 1. 스왑될 타입 미리 확인 (상태 변경 전)
+                    target_type = GB.next_type if GB.hold_type is None else GB.hold_type
+                    
+                    # 2. 현재 좌표 복사본으로 임시 테트로 생성 및 위치 보정 테스트
+                    temp_tetro = Tetromino(GB.units, current_tetro.anchor_point.copy(), target_type)
+                    
+                    if temp_tetro.adjust_spawn_position():
+                        # 보정 성공 시에만 실제 스왑 및 화면 갱신 진행
+                        current_tetro.clear_display()
+                        GB.swap_tetro(current_tetro.tetro_type)
+                        current_tetro = temp_tetro
+                        GB.can_hold = False
+                        
+                        if GB.is_gameover(current_tetro) and current_tetro.anchor_point[0] <= 1:
+                            current_tetro.update_display()
+                            ScreenManager.render_all(GB.units, GB.hold_type, current_tetro, GB.next_type)
+                            ScreenManager.show_gameover_screen(GB)
+                            running = False
+                            
                         current_tetro.update_display()
-                        ScreenManager.render_all(GB.units, GB.hold_type, current_tetro)
-                        ScreenManager.show_gameover_screen(GB)
-                        running = False
-                    current_tetro.update_display()
-                    change_happened = True
+                        change_happened = True
 
                 elif key == pyg.K_x:    #Key Exit
                     running = False
@@ -437,7 +499,7 @@ while running:
         if change_happened: 
             current_tetro.update_display()
             ghost_block_coords = GB.get_ghost_positions(current_tetro)
-            ScreenManager.render_all(GB.units, GB.hold_type, current_tetro, ghost_block_coords)
+            ScreenManager.render_all(GB.units, GB.hold_type, current_tetro, GB.next_type, ghost_block_coords)
             change_happened = False
 
 
@@ -446,11 +508,12 @@ while running:
             fix_timer += 0.05
             if fix_timer >= 0.5 or harddropped:
                 current_tetro.lock()
+                GB.can_hold = True
                 GB.check_full_row()
                 current_tetro = GB.spawn_tetro()
                 if GB.is_gameover(current_tetro):       #spawn 직후 게임 오버인지 테스트
                     current_tetro.update_display()
-                    ScreenManager.render_all(GB.units, GB.hold_type, current_tetro)
+                    ScreenManager.render_all(GB.units, GB.hold_type, current_tetro, GB.next_type)
                     ScreenManager.show_gameover_screen(GB)
                     running = False
                 fix_timer = 0.0
